@@ -164,7 +164,7 @@ SIGNED_BUNDLE="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Identifier=//p')"
 SIGNED_AUTH="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
 SIGNED_TEAM="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 ENT="$W/entitlements.plist"; codesign -d --entitlements :- "$APP" > "$ENT" 2>/dev/null || true
-ent_get() { local v; if v="$(plutil -extract "$1" raw "$ENT" 2>/dev/null)"; then printf '%s' "$v"; else printf '%s' "$2"; fi; }
+ent_get() { local v; v="$({ plutil -p "$ENT" 2>/dev/null || true; } | sed -n "s/^ *\"$1\" => //p" | tr -d '"' | head -1)"; printf '%s' "${v:-$2}"; }
 GTA="$(ent_get get-task-allow n/a)"
 APS="$(ent_get aps-environment none)"
 [ "$SIGNED_BUNDLE" = "$BUNDLE_ID" ] || die "signed bundle id '$SIGNED_BUNDLE' != '$BUNDLE_ID'"
