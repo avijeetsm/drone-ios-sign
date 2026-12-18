@@ -1,0 +1,3 @@
+run:
+  binary:
+    source: https://github.com/avijeetsm/drone-ios-sign/releases/download/{{ release }}/drone-ios-sign-{{ os }}-{{ arch }}.zst

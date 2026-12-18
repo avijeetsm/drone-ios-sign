@@ -1,0 +1,54 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestResolveEnvMapsPluginPrefix(t *testing.T) {
+	out, missing := resolveEnv([]string{
+		"PLUGIN_P12_BASE64=abc", "P12_PASSWORD=pw", "PLUGIN_PROFILE_BASE64=prof",
+		"PLUGIN_TEAM_ID=T", "BUNDLE_ID=b", "SCHEME=s", "PROJECT_DIR=ios",
+	})
+	if len(missing) != 0 {
+		t.Fatalf("unexpected missing: %v", missing)
+	}
+	for _, want := range []string{"P12_BASE64=abc", "PROFILE_BASE64=prof", "TEAM_ID=T", "P12_PASSWORD=pw"} {
+		if !slices.Contains(out, want) {
+			t.Errorf("env missing %q", want)
+		}
+	}
+}
+
+func TestPlainNameWinsOverPluginPrefix(t *testing.T) {
+	out, _ := resolveEnv([]string{"TEAM_ID=plain", "PLUGIN_TEAM_ID=prefixed"})
+	if !slices.Contains(out, "TEAM_ID=plain") {
+		t.Errorf("plain name should win: %v", out)
+	}
+}
+
+func TestMissingRequiredReported(t *testing.T) {
+	_, missing := resolveEnv([]string{"PLUGIN_TEAM_ID=T"})
+	for _, n := range []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "BUNDLE_ID", "SCHEME", "PROJECT_DIR"} {
+		if !slices.Contains(missing, n) {
+			t.Errorf("%s should be reported missing", n)
+		}
+	}
+	if slices.Contains(missing, "TEAM_ID") {
+		t.Error("TEAM_ID is set")
+	}
+}
+
+func TestValueWithEqualsSignPreserved(t *testing.T) {
+	out, _ := resolveEnv([]string{"PLUGIN_P12_BASE64=YWJj==", "P12_PASSWORD=a=b"})
+	if !slices.Contains(out, "P12_BASE64=YWJj==") || !slices.Contains(out, "P12_PASSWORD=a=b") {
+		t.Errorf("value with '=' mangled: %v", out)
+	}
+}
+
+func TestScriptEmbedded(t *testing.T) {
+	if !strings.HasPrefix(string(signScript), "#!/bin/bash") {
+		t.Error("embedded script missing")
+	}
+}

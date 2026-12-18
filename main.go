@@ -1,0 +1,73 @@
+// drone-ios-sign: Harness CI plugin that signs and exports an iOS app on macOS
+// from a .p12 certificate and a provisioning profile. It is a thin Go wrapper
+// that validates settings and runs the embedded bash script.
+package main
+
+import (
+	"context"
+	_ "embed"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+//go:embed scripts/ios-sign.sh
+var signScript []byte
+
+// Settings are read from PLUGIN_<NAME> (Drone convention) or plain <NAME>.
+var required = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID", "BUNDLE_ID", "SCHEME", "PROJECT_DIR"}
+var optional = []string{"DIST_TYPE", "OUTPUT_DIR"}
+
+// resolveEnv returns env with each setting's plain name populated from
+// PLUGIN_<NAME> when the plain name is unset, plus the names still missing.
+func resolveEnv(env []string) (out []string, missing []string) {
+	m := map[string]string{}
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			m[k] = v
+		}
+	}
+	for _, name := range append(append([]string{}, required...), optional...) {
+		if m[name] == "" && m["PLUGIN_"+name] != "" {
+			m[name] = m["PLUGIN_"+name]
+		}
+	}
+	for _, name := range required {
+		if m[name] == "" {
+			missing = append(missing, name)
+		}
+	}
+	for k, v := range m {
+		out = append(out, k+"="+v)
+	}
+	return out, missing
+}
+
+func run(ctx context.Context, env []string) error {
+	env, missing := resolveEnv(env)
+	if len(missing) > 0 {
+		return fmt.Errorf("missing required setting(s): %s", strings.Join(missing, ", "))
+	}
+	dir, err := os.MkdirTemp("", "ios-sign-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	script := filepath.Join(dir, "ios-sign.sh")
+	if err := os.WriteFile(script, signScript, 0o700); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "bash", script)
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+func main() {
+	if err := run(context.Background(), os.Environ()); err != nil {
+		fmt.Fprintln(os.Stderr, "drone-ios-sign:", err)
+		os.Exit(1)
+	}
+}
