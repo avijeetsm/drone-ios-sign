@@ -8,15 +8,16 @@ set +x
 W="$(mktemp -d)"
 KC="$W/ci.keychain-db"
 KC_PASS="$(uuidgen)"
-PROFILE_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+# Xcode 16+ reads UserData/Provisioning Profiles, Xcode 15 and older read MobileDevice/Provisioning Profiles.
+PROFILE_DIRS=("$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles")
+PROFILE_DESTS=()
 ORIG_LIST="$(security list-keychains -d user | tr -d '"' | sed 's/^ *//')"
-PROFILE_DEST=""
 cleanup() {
   set +e
   # shellcheck disable=SC2086
   security list-keychains -d user -s $ORIG_LIST
   security delete-keychain "$KC" 2>/dev/null
-  [ -n "$PROFILE_DEST" ] && rm -f "$PROFILE_DEST"
+  for f in "${PROFILE_DESTS[@]+"${PROFILE_DESTS[@]}"}"; do rm -f "$f"; done
   rm -rf "$W"
 }
 trap cleanup EXIT
@@ -66,9 +67,11 @@ for i in $(seq 0 $((N-1))); do
   [ "$FP" = "$SHA" ] && MATCH=yes
 done
 [ "$MATCH" = yes ] || { echo "the .p12 certificate is not one of the profile's certificates"; exit 1; }
-mkdir -p "$PROFILE_DIR"
-PROFILE_DEST="$PROFILE_DIR/$P_UUID.mobileprovision"
-cp "$W/profile.mobileprovision" "$PROFILE_DEST"
+for d in "${PROFILE_DIRS[@]}"; do
+  mkdir -p "$d"
+  dest="$d/$P_UUID.mobileprovision"
+  [ -f "$dest" ] || { cp "$W/profile.mobileprovision" "$dest"; PROFILE_DESTS+=("$dest"); }  # only remove what we added
+done
 
 echo "== 5. archive"
 [ -d "$PROJECT_DIR" ] || { echo "project folder '$PROJECT_DIR' not found (add a clone step before this one)"; exit 1; }
