@@ -2,8 +2,33 @@
 # Sign and export an iOS app from a .p12 + provisioning profile (manual signing).
 # Everything is installed into a throwaway keychain that is removed on exit.
 # Inputs arrive as env vars (the Go wrapper validates them and maps PLUGIN_* names).
-set -euo pipefail
+set -Eeuo pipefail
 set +x
+
+# ---- output helpers -------------------------------------------------------
+if [ -z "${NO_COLOR:-}" ]; then
+  C_RED=$'\033[1;31m'; C_GRN=$'\033[1;32m'; C_YEL=$'\033[1;33m'; C_CYN=$'\033[1;36m'
+  C_DIM=$'\033[2m'; C_BLD=$'\033[1m'; C_OFF=$'\033[0m'
+else
+  C_RED=""; C_GRN=""; C_YEL=""; C_CYN=""; C_DIM=""; C_BLD=""; C_OFF=""
+fi
+STEP="starting"; STEP_START=$SECONDS; STEP_NO=0; TOTAL_STEPS=7
+step() {
+  STEP_NO=$((STEP_NO + 1)); STEP="$1"; STEP_START=$SECONDS
+  printf '%s[%d/%d]%s %s%s%s\n' "$C_CYN" "$STEP_NO" "$TOTAL_STEPS" "$C_OFF" "$C_BLD" "$STEP" "$C_OFF"
+}
+ok()   { printf '      %s✓%s %s\n' "$C_GRN" "$C_OFF" "$*"; }
+warn() { printf '      %s!%s %s%s%s\n' "$C_YEL" "$C_OFF" "$C_YEL" "$*" "$C_OFF"; }
+die()  { printf '\n%s✗ %s%s\n' "$C_RED" "$*" "$C_OFF" >&2; exit 1; }
+on_error() {
+  rc=$?
+  printf '\n%s✗ Failed during step %d/%d: %s (exit %d)%s\n' "$C_RED" "$STEP_NO" "$TOTAL_STEPS" "$STEP" "$rc" "$C_OFF" >&2
+}
+# Run an xcodebuild command, hiding the harmless Xcode framework-duplication noise.
+xcb() {
+  "$@" 2>&1 | { grep -v -E 'objc\[[0-9]+\]: Class _TtC12DVTDownloads|IDEDistributionLogging|^$' || true; }
+  return "${PIPESTATUS[0]}"
+}
 
 W="$(mktemp -d)"
 KC="$W/ci.keychain-db"
@@ -21,72 +46,94 @@ cleanup() {
   rm -rf "$W"
 }
 trap cleanup EXIT
+trap on_error ERR
 
 case "${DIST_TYPE:-app-store}" in
   development) EXPORT_METHOD=development ;;
   ad-hoc)      EXPORT_METHOD=ad-hoc ;;
   app-store)   EXPORT_METHOD=app-store ;;
-  *) echo "DIST_TYPE must be development|ad-hoc|app-store"; exit 2 ;;
+  *) die "DIST_TYPE must be development, ad-hoc or app-store (got '${DIST_TYPE}')" ;;
 esac
 OUTPUT_DIR="${OUTPUT_DIR:-$PWD/ios-sign-out}"
+XCODE_VERSION="$(xcodebuild -version 2>/dev/null | head -1)"
+printf '%siOS signing%s  %s · %s · %s · team %s\n' "$C_BLD" "$C_OFF" "$BUNDLE_ID" "$SCHEME" "$EXPORT_METHOD" "$TEAM_ID"
+printf '%s%s%s\n\n' "$C_DIM" "$XCODE_VERSION" "$C_OFF"
 
-echo "== xcodebuild"; xcodebuild -version
+# ---- 1. signing material --------------------------------------------------
+step "Decode signing material"
+printf '%s' "$P12_BASE64"     | base64 --decode > "$W/cert.p12"          || die "P12_BASE64 is not valid base64"
+printf '%s' "$PROFILE_BASE64" | base64 --decode > "$W/profile.mobileprovision" || die "PROFILE_BASE64 is not valid base64"
+[ -s "$W/cert.p12" ] && [ -s "$W/profile.mobileprovision" ] || die "decoded certificate or profile is empty"
+ok "certificate and provisioning profile decoded"
 
-echo "== 1. decode secrets"
-printf '%s' "$P12_BASE64"     | base64 --decode > "$W/cert.p12"
-printf '%s' "$PROFILE_BASE64" | base64 --decode > "$W/profile.mobileprovision"
-echo "p12: $(wc -c < "$W/cert.p12" | tr -d ' ') bytes, profile: $(wc -c < "$W/profile.mobileprovision" | tr -d ' ') bytes"
-
-echo "== 2. temporary keychain (only keychain in the search list)"
+# ---- 2. keychain ----------------------------------------------------------
+step "Create temporary keychain"
 security create-keychain -p "$KC_PASS" "$KC"
 security set-keychain-settings -lut 3600 "$KC"
 security unlock-keychain -p "$KC_PASS" "$KC"
 security list-keychains -d user -s "$KC"
+ok "isolated keychain is the only one in the search list (removed on exit)"
 
-echo "== 3. import .p12"
-security import "$W/cert.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+# ---- 3. import certificate ------------------------------------------------
+step "Import certificate"
+security import "$W/cert.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null 2>&1 \
+  || die "could not import the .p12 (wrong P12_PASSWORD or corrupt file)"
 security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KC" >/dev/null
-SHA="$(security find-identity -v -p codesigning "$KC" | awk '/^ *1\)/{print $2}')"
-[ -n "$SHA" ] || { echo "NO VALID IDENTITY in the .p12 (certificate chain missing or expired?)"; exit 1; }
-echo "using identity: $SHA"
+IDENTITY_LINE="$(security find-identity -v -p codesigning "$KC" | awk '/^ *1\)/' )"
+[ -n "$IDENTITY_LINE" ] || die "no valid code-signing identity in the .p12 (expired, or the Apple WWDR chain is missing)"
+SHA="$(echo "$IDENTITY_LINE" | awk '{print $2}')"
+IDENTITY_NAME="$(echo "$IDENTITY_LINE" | sed 's/.*"\(.*\)"/\1/')"
+ok "identity: $IDENTITY_NAME"
 
-echo "== 4. profile checks"
+# ---- 4. profile -----------------------------------------------------------
+step "Validate provisioning profile"
 PLIST="$W/profile.plist"
-security cms -D -i "$W/profile.mobileprovision" > "$PLIST"
+security cms -D -i "$W/profile.mobileprovision" > "$PLIST" 2>/dev/null || die "PROFILE_BASE64 is not a valid provisioning profile"
 P_UUID="$(plutil -extract UUID raw "$PLIST")"
 P_NAME="$(plutil -extract Name raw "$PLIST")"
 P_TEAM="$(plutil -extract TeamIdentifier.0 raw "$PLIST")"
 P_APP="$(plutil -extract Entitlements.application-identifier raw "$PLIST")"
-echo "profile: $P_NAME / team $P_TEAM / app $P_APP"
-[ "$P_TEAM" = "$TEAM_ID" ] || { echo "profile team $P_TEAM != $TEAM_ID"; exit 1; }
-[ "$P_APP" = "$TEAM_ID.$BUNDLE_ID" ] || { echo "profile app id $P_APP != $TEAM_ID.$BUNDLE_ID"; exit 1; }
+P_EXPIRY="$(plutil -extract ExpirationDate raw "$PLIST" | cut -c1-10)"
+[ "$P_TEAM" = "$TEAM_ID" ] || die "profile belongs to team $P_TEAM but TEAM_ID is $TEAM_ID"
+[ "$P_APP" = "$TEAM_ID.$BUNDLE_ID" ] || die "profile is for '$P_APP' but BUNDLE_ID is '$BUNDLE_ID' (expected $TEAM_ID.$BUNDLE_ID)"
 MATCH=no
 N="$(plutil -extract DeveloperCertificates raw "$PLIST")"
 for i in $(seq 0 $((N-1))); do
-  FP="$(plutil -extract DeveloperCertificates.$i raw -o - "$PLIST" | base64 --decode | openssl x509 -inform der -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'a-f' 'A-F')"
-  [ "$FP" = "$SHA" ] && MATCH=yes
+  plutil -extract "DeveloperCertificates.$i" raw -o - "$PLIST" | base64 --decode > "$W/cand.der"
+  FP="$(openssl x509 -inform der -noout -fingerprint -sha1 -in "$W/cand.der" | sed 's/.*=//; s/://g' | tr 'a-f' 'A-F')"
+  if [ "$FP" = "$SHA" ]; then MATCH=yes; cp "$W/cand.der" "$W/signer.der"; fi
 done
-[ "$MATCH" = yes ] || { echo "the .p12 certificate is not one of the profile's certificates"; exit 1; }
+[ "$MATCH" = yes ] || die "the .p12 certificate is not one of the certificates in profile '$P_NAME'"
+ok "profile '$P_NAME' matches team, bundle id and certificate"
+CERT_END="$(openssl x509 -inform der -noout -enddate -in "$W/signer.der" | sed 's/notAfter=//')"
+if ! openssl x509 -inform der -noout -checkend 2592000 -in "$W/signer.der" >/dev/null; then warn "certificate expires within 30 days ($CERT_END)"; fi
+if [ "$(date -j -f %Y-%m-%d "$P_EXPIRY" +%s 2>/dev/null || echo 9999999999)" -lt "$(( $(date +%s) + 2592000 ))" ]; then warn "profile expires within 30 days ($P_EXPIRY)"; fi
 for d in "${PROFILE_DIRS[@]}"; do
   mkdir -p "$d"
   dest="$d/$P_UUID.mobileprovision"
   [ -f "$dest" ] || { cp "$W/profile.mobileprovision" "$dest"; PROFILE_DESTS+=("$dest"); }  # only remove what we added
 done
 
-echo "== 5. archive"
-[ -d "$PROJECT_DIR" ] || { echo "project folder '$PROJECT_DIR' not found (add a clone step before this one)"; exit 1; }
+# ---- 5. archive -----------------------------------------------------------
+step "Archive"
+[ -d "$PROJECT_DIR" ] || die "project folder '$PROJECT_DIR' not found (add a clone step before this one)"
 ( cd "$PROJECT_DIR"
   if [ -f project.yml ] && ! ls -d ./*.xcodeproj >/dev/null 2>&1; then
-    command -v xcodegen >/dev/null || brew install xcodegen
-    xcodegen
+    if ! command -v xcodegen >/dev/null; then
+      ok "installing xcodegen"
+      HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null 2>&1 || die "brew install xcodegen failed"
+    fi
+    xcodegen >/dev/null && ok "generated Xcode project from project.yml"
   fi
-  xcodebuild archive -scheme "$SCHEME" -destination 'generic/platform=iOS' \
+  xcb xcodebuild archive -scheme "$SCHEME" -destination 'generic/platform=iOS' \
     -archivePath "$W/App.xcarchive" \
     CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM_ID" \
     CODE_SIGN_IDENTITY="$SHA" PROVISIONING_PROFILE_SPECIFIER="$P_NAME" \
     OTHER_CODE_SIGN_FLAGS="--keychain $KC" -quiet )
+ok "archived scheme $SCHEME ($((SECONDS - STEP_START))s)"
 
-echo "== 6. export"
+# ---- 6. export ------------------------------------------------------------
+step "Export .ipa ($EXPORT_METHOD)"
 cat > "$W/ExportOptions.plist" <<PLISTEOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -98,15 +145,49 @@ cat > "$W/ExportOptions.plist" <<PLISTEOF
   <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$P_NAME</string></dict>
 </dict></plist>
 PLISTEOF
-xcodebuild -exportArchive -archivePath "$W/App.xcarchive" \
+xcb xcodebuild -exportArchive -archivePath "$W/App.xcarchive" \
   -exportOptionsPlist "$W/ExportOptions.plist" -exportPath "$W/export" -quiet
+IPA="$(ls "$W"/export/*.ipa 2>/dev/null | head -1)"
+[ -n "$IPA" ] || die "export produced no .ipa"
+ok "exported $(basename "$IPA")"
 
-echo "== 7. verify"
-IPA="$(ls "$W"/export/*.ipa)"
+# ---- 7. verify ------------------------------------------------------------
+step "Verify signature"
 mkdir -p "$W/v"; unzip -q "$IPA" -d "$W/v"
-codesign --verify --strict --verbose=2 "$W"/v/Payload/*.app
-codesign -dvv "$W"/v/Payload/*.app 2>&1 | grep -E "Identifier=|Authority=Apple Dist|TeamIdentifier=" || true
+APP="$(ls -d "$W"/v/Payload/*.app | head -1)"
+codesign --verify --strict "$APP" 2>/dev/null || die "codesign verification failed for $(basename "$APP")"
+ok "codesign: valid, satisfies its Designated Requirement"
+APP_NAME="$(plutil -extract CFBundleDisplayName raw "$APP/Info.plist" 2>/dev/null || plutil -extract CFBundleName raw "$APP/Info.plist")"
+APP_VER="$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist" 2>/dev/null || echo '?')"
+APP_BUILD="$(plutil -extract CFBundleVersion raw "$APP/Info.plist" 2>/dev/null || echo '?')"
+SIGNED_BUNDLE="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Identifier=//p')"
+SIGNED_AUTH="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
+SIGNED_TEAM="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+ENT="$W/entitlements.plist"; codesign -d --entitlements :- "$APP" > "$ENT" 2>/dev/null || true
+GTA="$(plutil -extract get-task-allow raw "$ENT" 2>/dev/null || echo n/a)"
+APS="$(plutil -extract aps-environment raw "$ENT" 2>/dev/null || echo none)"
+[ "$SIGNED_BUNDLE" = "$BUNDLE_ID" ] || die "signed bundle id '$SIGNED_BUNDLE' != '$BUNDLE_ID'"
+[ "$SIGNED_TEAM" = "$TEAM_ID" ] || die "signed team '$SIGNED_TEAM' != '$TEAM_ID'"
+mkdir -p "$OUTPUT_DIR"; cp "$IPA" "$OUTPUT_DIR/"
+OUT_IPA="$OUTPUT_DIR/$(basename "$IPA")"
+IPA_SIZE="$(du -h "$OUT_IPA" | awk '{print $1}')"
+IPA_SHA="$(shasum -a 256 "$OUT_IPA" | awk '{print $1}')"
+[ "$GTA" = "true" ] && [ "$EXPORT_METHOD" = app-store ] && warn "get-task-allow is true in an app-store build"
 
-mkdir -p "$OUTPUT_DIR"
-cp "$IPA" "$OUTPUT_DIR/"
-echo "OK: signed ipa at $OUTPUT_DIR/$(basename "$IPA")"
+# ---- summary --------------------------------------------------------------
+row() { printf '  %s%-13s%s %s%s%s\n' "$C_CYN" "$1" "$C_OFF" "$C_BLD" "$2" "$C_OFF"; }
+printf '\n%s━━━━━━━━━━━━━━━━━━━━━ SIGNED ARTIFACT ━━━━━━━━━━━━━━━━━━━━━%s\n' "$C_GRN" "$C_OFF"
+row "App"          "$APP_NAME $APP_VER ($APP_BUILD)"
+row "Bundle ID"    "$SIGNED_BUNDLE"
+row "Team"         "$SIGNED_TEAM"
+row "Distribution" "$EXPORT_METHOD"
+row "Certificate"  "$SIGNED_AUTH"
+row "  expires"    "$CERT_END"
+row "Profile"      "$P_NAME ($P_UUID)"
+row "  expires"    "$P_EXPIRY"
+row "Entitlements" "get-task-allow=$GTA, aps-environment=$APS"
+row "Toolchain"    "$XCODE_VERSION"
+row "IPA"          "$OUT_IPA ($IPA_SIZE)"
+row "SHA-256"      "$IPA_SHA"
+printf '%s━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%s\n' "$C_GRN" "$C_OFF"
+printf '%s✓ Signed in %ds%s\n' "$C_GRN" "$SECONDS" "$C_OFF"
