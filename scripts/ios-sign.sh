@@ -179,7 +179,9 @@ IPA_SHA="$(shasum -a 256 "$OUT_IPA" | awk '{print $1}')"
 # Build the summary in one buffer and write it once, so the log viewer cannot interleave lines.
 SUMMARY=""
 row() { SUMMARY+="$(printf '  %s%-13s%s %s%s%s' "$C_CYN" "$1" "$C_OFF" "$C_BLD" "$2" "$C_OFF")"$'\n'; }
-SUMMARY="$(printf '\n%s━━━━━━━━━━━━━━━━━━━━━ SIGNED ARTIFACT ━━━━━━━━━━━━━━━━━━━━━%s' "$C_GRN" "$C_OFF")"$'\n'
+W=60; TITLE=" SIGNED ARTIFACT "; L=$(( (W - ${#TITLE}) / 2 )); R=$(( W - ${#TITLE} - L ))
+rule() { local n=$1 out=""; while [ "$n" -gt 0 ]; do out+="━"; n=$((n-1)); done; printf '%s' "$out"; }
+SUMMARY="$(printf '\n%s%s%s%s%s' "$C_GRN" "$(rule $L)" "$TITLE" "$(rule $R)" "$C_OFF")"$'\n'
 row "App"          "$APP_NAME $APP_VER ($APP_BUILD)"
 row "Bundle ID"    "$SIGNED_BUNDLE"
 row "Team"         "$SIGNED_TEAM"
@@ -192,6 +194,6 @@ row "Entitlements" "get-task-allow=$GTA, aps-environment=$APS"
 row "Toolchain"    "$XCODE_VERSION"
 row "IPA"          "$OUT_IPA ($IPA_SIZE)"
 row "SHA-256"      "$IPA_SHA"
-SUMMARY+="$(printf '%s━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%s' "$C_GRN" "$C_OFF")"
+SUMMARY+="$(printf '%s%s%s' "$C_GRN" "$(rule $W)" "$C_OFF")"
 printf '%s\n' "$SUMMARY"
 printf '%s✓ Signed in %ds%s\n' "$C_GRN" "$SECONDS" "$C_OFF"
