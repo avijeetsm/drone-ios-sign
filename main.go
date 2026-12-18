@@ -16,9 +16,23 @@ import (
 //go:embed scripts/ios-sign.sh
 var signScript []byte
 
+//go:embed scripts/testflight-upload.sh
+var testflightScript []byte
+
 // Settings are read from PLUGIN_<NAME> (Drone convention) or plain <NAME>.
-var required = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID", "BUNDLE_ID", "SCHEME", "PROJECT_DIR"}
-var optional = []string{"DIST_TYPE", "OUTPUT_DIR", "ARCHIVE_PATH"}
+// ACTION selects what the plugin does: "sign" (default) or "testflight".
+var signRequired = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID", "BUNDLE_ID", "SCHEME", "PROJECT_DIR"}
+var signOptional = []string{"DIST_TYPE", "OUTPUT_DIR", "ARCHIVE_PATH"}
+var tfRequired = []string{"ASC_KEY_BASE64", "ASC_KEY_ID", "ASC_ISSUER_ID"}
+var tfOptional = []string{"IPA_PATH"}
+
+// settingsFor returns the required and optional setting names for an action.
+func settingsFor(action string) (required, optional []string) {
+	if action == "testflight" {
+		return tfRequired, tfOptional
+	}
+	return signRequired, signOptional
+}
 
 // resolveEnv returns env with each setting's plain name populated from
 // PLUGIN_<NAME> when the plain name is unset, plus the names still missing.
@@ -29,6 +43,10 @@ func resolveEnv(env []string) (out []string, missing []string) {
 			m[k] = v
 		}
 	}
+	if m["ACTION"] == "" {
+		m["ACTION"] = m["PLUGIN_ACTION"]
+	}
+	required, optional := settingsFor(m["ACTION"])
 	for _, name := range append(append([]string{}, required...), optional...) {
 		if m[name] == "" && m["PLUGIN_"+name] != "" {
 			m[name] = m["PLUGIN_"+name]
@@ -59,8 +77,14 @@ func run(ctx context.Context, env []string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	script := filepath.Join(dir, "ios-sign.sh")
-	if err := os.WriteFile(script, signScript, 0o700); err != nil {
+	body := signScript
+	for _, kv := range env {
+		if kv == "ACTION=testflight" {
+			body = testflightScript
+		}
+	}
+	script := filepath.Join(dir, "run.sh")
+	if err := os.WriteFile(script, body, 0o700); err != nil {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "bash", script)

@@ -62,3 +62,24 @@ func TestProjectDirNotRequiredWithArchivePath(t *testing.T) {
 		t.Fatalf("expected nothing missing, got %v", missing)
 	}
 }
+
+func TestTestflightActionSettings(t *testing.T) {
+	out, missing := resolveEnv([]string{"PLUGIN_ACTION=testflight", "PLUGIN_ASC_KEY_ID=K"})
+	if !slices.Contains(out, "ASC_KEY_ID=K") || !slices.Contains(out, "ACTION=testflight") {
+		t.Errorf("env not mapped: %v", out)
+	}
+	for _, n := range []string{"ASC_KEY_BASE64", "ASC_ISSUER_ID"} {
+		if !slices.Contains(missing, n) {
+			t.Errorf("%s should be missing", n)
+		}
+	}
+	if slices.Contains(missing, "P12_BASE64") {
+		t.Error("sign settings must not be required for testflight")
+	}
+}
+
+func TestTestflightScriptEmbedded(t *testing.T) {
+	if !strings.HasPrefix(string(testflightScript), "#!/bin/bash") {
+		t.Error("testflight script missing")
+	}
+}
