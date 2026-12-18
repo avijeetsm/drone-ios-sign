@@ -24,8 +24,8 @@ trap cleanup EXIT
 
 case "${DIST_TYPE:-app-store}" in
   development) EXPORT_METHOD=development ;;
-  ad-hoc)      EXPORT_METHOD=release-testing ;;
-  app-store)   EXPORT_METHOD=app-store-connect ;;
+  ad-hoc)      EXPORT_METHOD=ad-hoc ;;
+  app-store)   EXPORT_METHOD=app-store ;;
   *) echo "DIST_TYPE must be development|ad-hoc|app-store"; exit 2 ;;
 esac
 OUTPUT_DIR="${OUTPUT_DIR:-$PWD/ios-sign-out}"
