@@ -52,3 +52,13 @@ func TestScriptEmbedded(t *testing.T) {
 		t.Error("embedded script missing")
 	}
 }
+
+func TestProjectDirNotRequiredWithArchivePath(t *testing.T) {
+	base := []string{"P12_BASE64=a", "P12_PASSWORD=b", "PROFILE_BASE64=c", "TEAM_ID=d", "BUNDLE_ID=e", "SCHEME=f"}
+	if _, missing := resolveEnv(base); len(missing) != 1 || missing[0] != "PROJECT_DIR" {
+		t.Fatalf("expected PROJECT_DIR missing, got %v", missing)
+	}
+	if _, missing := resolveEnv(append(base, "ARCHIVE_PATH=x.xcarchive")); len(missing) != 0 {
+		t.Fatalf("expected nothing missing, got %v", missing)
+	}
+}

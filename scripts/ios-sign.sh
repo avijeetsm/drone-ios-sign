@@ -115,22 +115,30 @@ for d in "${PROFILE_DIRS[@]}"; do
 done
 
 # ---- 5. archive -----------------------------------------------------------
-step "Archive"
-[ -d "$PROJECT_DIR" ] || die "project folder '$PROJECT_DIR' not found (add a clone step before this one)"
-( cd "$PROJECT_DIR"
-  if [ -f project.yml ] && ! ls -d ./*.xcodeproj >/dev/null 2>&1; then
-    if ! command -v xcodegen >/dev/null; then
-      ok "installing xcodegen"
-      HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null 2>&1 || die "brew install xcodegen failed"
+if [ -n "${ARCHIVE_PATH:-}" ]; then
+  step "Use prebuilt archive"
+  [ -d "$ARCHIVE_PATH" ] || die "ARCHIVE_PATH '$ARCHIVE_PATH' not found (run the build step before this one)"
+  ARCHIVE="$ARCHIVE_PATH"
+  ok "re-signing $(basename "$ARCHIVE") from the build step"
+else
+  step "Archive"
+  [ -d "$PROJECT_DIR" ] || die "project folder '$PROJECT_DIR' not found (add a clone step before this one)"
+  ARCHIVE="$W/App.xcarchive"
+  ( cd "$PROJECT_DIR"
+    if [ -f project.yml ] && ! ls -d ./*.xcodeproj >/dev/null 2>&1; then
+      if ! command -v xcodegen >/dev/null; then
+        ok "installing xcodegen"
+        HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null 2>&1 || die "brew install xcodegen failed"
+      fi
+      xcodegen >/dev/null && ok "generated Xcode project from project.yml"
     fi
-    xcodegen >/dev/null && ok "generated Xcode project from project.yml"
-  fi
-  xcb xcodebuild archive -scheme "$SCHEME" -destination 'generic/platform=iOS' \
-    -archivePath "$W/App.xcarchive" \
-    CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM_ID" \
-    CODE_SIGN_IDENTITY="$SHA" PROVISIONING_PROFILE_SPECIFIER="$P_NAME" \
-    OTHER_CODE_SIGN_FLAGS="--keychain $KC" -quiet )
-ok "archived scheme $SCHEME ($((SECONDS - STEP_START))s)"
+    xcb xcodebuild archive -scheme "$SCHEME" -destination 'generic/platform=iOS' \
+      -archivePath "$ARCHIVE" \
+      CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM_ID" \
+      CODE_SIGN_IDENTITY="$SHA" PROVISIONING_PROFILE_SPECIFIER="$P_NAME" \
+      OTHER_CODE_SIGN_FLAGS="--keychain $KC" -quiet )
+  ok "archived scheme $SCHEME ($((SECONDS - STEP_START))s)"
+fi
 
 # ---- 6. export ------------------------------------------------------------
 step "Export .ipa ($EXPORT_METHOD)"
@@ -145,7 +153,7 @@ cat > "$W/ExportOptions.plist" <<PLISTEOF
   <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$P_NAME</string></dict>
 </dict></plist>
 PLISTEOF
-xcb xcodebuild -exportArchive -archivePath "$W/App.xcarchive" \
+xcb xcodebuild -exportArchive -archivePath "$ARCHIVE" \
   -exportOptionsPlist "$W/ExportOptions.plist" -exportPath "$W/export" -quiet
 IPA="$(ls "$W"/export/*.ipa 2>/dev/null | head -1)"
 [ -n "$IPA" ] || die "export produced no .ipa"

@@ -18,7 +18,7 @@ var signScript []byte
 
 // Settings are read from PLUGIN_<NAME> (Drone convention) or plain <NAME>.
 var required = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID", "BUNDLE_ID", "SCHEME", "PROJECT_DIR"}
-var optional = []string{"DIST_TYPE", "OUTPUT_DIR"}
+var optional = []string{"DIST_TYPE", "OUTPUT_DIR", "ARCHIVE_PATH"}
 
 // resolveEnv returns env with each setting's plain name populated from
 // PLUGIN_<NAME> when the plain name is unset, plus the names still missing.
@@ -35,6 +35,10 @@ func resolveEnv(env []string) (out []string, missing []string) {
 		}
 	}
 	for _, name := range required {
+		// PROJECT_DIR is only needed when the plugin builds the archive itself.
+		if name == "PROJECT_DIR" && m["ARCHIVE_PATH"] != "" {
+			continue
+		}
 		if m[name] == "" {
 			missing = append(missing, name)
 		}
