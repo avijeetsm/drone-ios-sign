@@ -24,7 +24,7 @@ trap cleanup EXIT
 trap on_error ERR
 
 printf '%sTestFlight upload%s  key %s\n' "$C_BLD" "$C_OFF" "$ASC_KEY_ID"
-printf '%s%s%s\n\n' "$C_DIM" "$(xcodebuild -version 2>/dev/null | head -1)" "$C_OFF"
+printf '%s%s%s\n\n' "$C_DIM" "$(xcodebuild -version 2>/dev/null | sed -n 1p)" "$C_OFF"
 
 step "Locate .ipa"
 if [ -n "${IPA_PATH:-}" ]; then

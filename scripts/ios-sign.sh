@@ -55,7 +55,7 @@ case "${DIST_TYPE:-app-store}" in
   *) die "DIST_TYPE must be development, ad-hoc or app-store (got '${DIST_TYPE}')" ;;
 esac
 OUTPUT_DIR="${OUTPUT_DIR:-$PWD/ios-sign-out}"
-XCODE_VERSION="$(xcodebuild -version 2>/dev/null | head -1)"
+XCODE_VERSION="$(xcodebuild -version 2>/dev/null || true)"; XCODE_VERSION="${XCODE_VERSION%%$'\n'*}"  # no pipe to head: SIGPIPE under pipefail on newer Xcode
 printf '%siOS signing%s  %s · %s · %s · team %s\n' "$C_BLD" "$C_OFF" "$BUNDLE_ID" "$SCHEME" "$EXPORT_METHOD" "$TEAM_ID"
 printf '%s%s%s\n\n' "$C_DIM" "$XCODE_VERSION" "$C_OFF"
 
