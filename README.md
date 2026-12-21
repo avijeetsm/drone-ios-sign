@@ -63,7 +63,19 @@ Consumers:
 
 `android-teardown` overwrites and deletes the keystore and state, and verifies they are gone.
 
-### Cleanup after a failed step
+### Verify a signed .ipa (`ACTION=ios-verify`)
+
+Checks a finished `.ipa` no matter what built it (xcodebuild, Fastlane, this plugin). It needs no signing material, only the file.
+
+| Setting | Required | Meaning |
+|---|---|---|
+| `IPA_PATH` | yes | Path or glob of the `.ipa` |
+| `TEAM_ID` | no | Every bundle must be signed by this team |
+| `EXPECTED_BUNDLE_IDS` | no | Comma-separated bundle ids that must all be in the `.ipa` (app, extensions, watch app) |
+
+For the app and every `.appex` / nested `.app` it checks: strict `codesign` verification, team, the embedded profile's team and application id (wildcard profiles are matched), profile expiry, `get-task-allow` against the profile type, and that every signed entitlement is granted by the profile with the same value. The first problem fails the step with the bundle and entitlement named.
+
+## Cleanup after a failed step
 
 Harness v1 steps accept `if: <+Always>`. Put it on the teardown step (and any check after it) so cleanup still runs when an earlier step fails:
 

@@ -23,6 +23,9 @@ var testflightScript []byte
 //go:embed scripts/ios-setup.sh
 var iosSetupScript []byte
 
+//go:embed scripts/ios-verify.sh
+var iosVerifyScript []byte
+
 //go:embed scripts/android-sign.sh
 var androidScript []byte
 
@@ -37,6 +40,10 @@ var tfRequired = []string{"ASC_KEY_BASE64", "ASC_KEY_ID", "ASC_ISSUER_ID"}
 var tfOptional = []string{"IPA_PATH"}
 var setupRequired = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID"}
 var setupOptional = []string{"BUNDLE_ID", "DIST_TYPE"}
+
+// ios-verify inspects a finished .ipa and needs no signing material.
+var verifyRequired = []string{"IPA_PATH"}
+var verifyOptional = []string{"TEAM_ID", "EXPECTED_BUNDLE_IDS"}
 
 // android-sign needs only the artifact: the keystore comes from the inputs or from a prepared android-setup context.
 var androidRequired = []string{"ARTIFACT_PATH"}
@@ -53,6 +60,8 @@ func settingsFor(action string) (required, optional []string) {
 		return androidRequired, androidOptional
 	case "ios-setup":
 		return setupRequired, setupOptional
+	case "ios-verify":
+		return verifyRequired, verifyOptional
 	case "android-setup":
 		return androidSetupRequired, androidSetupOptional
 	case "ios-teardown", "android-teardown":
@@ -106,6 +115,8 @@ func scriptFor(action string) (body []byte, macOnly bool) {
 		return androidSetupScript, false
 	case "ios-setup", "ios-teardown":
 		return iosSetupScript, true
+	case "ios-verify":
+		return iosVerifyScript, true
 	}
 	return signScript, true
 }

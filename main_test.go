@@ -142,3 +142,13 @@ func TestIosSetupAndTeardownSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestIosVerifySettings(t *testing.T) {
+	_, missing := resolveEnv([]string{"ACTION=ios-verify"})
+	if len(missing) != 1 || missing[0] != "IPA_PATH" {
+		t.Errorf("ios-verify should require only IPA_PATH, got %v", missing)
+	}
+	if b, mac := scriptFor("ios-verify"); !mac || !strings.Contains(string(b), "EXPECTED_BUNDLE_IDS") {
+		t.Error("ios-verify should map to the macOS-only verify script")
+	}
+}
