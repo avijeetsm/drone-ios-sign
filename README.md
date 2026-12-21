@@ -32,3 +32,17 @@ Signs a prebuilt `.aab` (jarsigner) or `.apk` (zipalign + apksigner) with a keys
 | `OUTPUT_DIR` | no | default `android-sign-out/` |
 
 The output is `<name>-signed.aab|apk`. The step verifies the signature and that the signer matches the keystore certificate. The iOS actions are macOS-only; `build.sh` now also produces linux arm64/amd64 binaries.
+
+## iOS setup / teardown (`ACTION=ios-setup`, `ACTION=ios-teardown`)
+
+`ios-setup` imports the `.p12` into a dedicated keychain and installs one or more provisioning profiles, then **leaves them in place** for later steps (`xcodebuild`, fastlane). `ios-teardown` removes only what setup installed and verifies it is gone. Use these instead of `sign` when your own build steps do the signing. macOS only.
+
+| Setting (setup) | Required | Notes |
+|---|---|---|
+| `P12_BASE64`, `P12_PASSWORD` | yes | certificate with private key |
+| `PROFILE_BASE64` | yes | one profile, or several separated by commas |
+| `TEAM_ID` | yes | |
+| `BUNDLE_ID` | no | one or more (comma-separated); each must be covered by a profile |
+| `DIST_TYPE` | no | `development`, `ad-hoc` or `app-store`; profiles must match |
+
+Validated before anything is built: P12 password and private key, certificate present in each profile, team, profile expiry (fails if expired, warns within 30 days), profile type vs `DIST_TYPE`, bundle id coverage. A failed setup rolls back what it created. State lives in `~/.harness-signing/ios` (outside the workspace); `source ~/.harness-signing/ios/env.sh` exports `HARNESS_SIGNING_KEYCHAIN`, `HARNESS_SIGNING_IDENTITY` (SHA-1) and `HARNESS_SIGNING_IDENTITY_NAME`. Pre-existing keychains and profiles are never modified or removed.

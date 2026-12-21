@@ -109,3 +109,23 @@ func TestScriptForAction(t *testing.T) {
 		}
 	}
 }
+
+func TestIosSetupAndTeardownSettings(t *testing.T) {
+	_, missing := resolveEnv([]string{"ACTION=ios-setup"})
+	for _, n := range []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID"} {
+		if !slices.Contains(missing, n) {
+			t.Errorf("%s should be required for ios-setup", n)
+		}
+	}
+	if slices.Contains(missing, "BUNDLE_ID") || slices.Contains(missing, "SCHEME") {
+		t.Error("BUNDLE_ID/SCHEME must not be required for ios-setup")
+	}
+	if _, missing := resolveEnv([]string{"ACTION=ios-teardown"}); len(missing) != 0 {
+		t.Errorf("ios-teardown needs no settings, got %v", missing)
+	}
+	for _, a := range []string{"ios-setup", "ios-teardown"} {
+		if b, mac := scriptFor(a); !mac || !strings.Contains(string(b), "ios-teardown") {
+			t.Errorf("%s should map to the macOS-only setup script", a)
+		}
+	}
+}

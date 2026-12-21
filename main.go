@@ -20,6 +20,9 @@ var signScript []byte
 //go:embed scripts/testflight-upload.sh
 var testflightScript []byte
 
+//go:embed scripts/ios-setup.sh
+var iosSetupScript []byte
+
 //go:embed scripts/android-sign.sh
 var androidScript []byte
 
@@ -29,6 +32,8 @@ var signRequired = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEA
 var signOptional = []string{"DIST_TYPE", "OUTPUT_DIR", "ARCHIVE_PATH"}
 var tfRequired = []string{"ASC_KEY_BASE64", "ASC_KEY_ID", "ASC_ISSUER_ID"}
 var tfOptional = []string{"IPA_PATH"}
+var setupRequired = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID"}
+var setupOptional = []string{"BUNDLE_ID", "DIST_TYPE"}
 var androidRequired = []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ARTIFACT_PATH"}
 var androidOptional = []string{"ANDROID_KEY_PASSWORD", "OUTPUT_DIR"}
 
@@ -39,6 +44,10 @@ func settingsFor(action string) (required, optional []string) {
 		return tfRequired, tfOptional
 	case "android-sign":
 		return androidRequired, androidOptional
+	case "ios-setup":
+		return setupRequired, setupOptional
+	case "ios-teardown":
+		return nil, nil
 	}
 	return signRequired, signOptional
 }
@@ -84,6 +93,8 @@ func scriptFor(action string) (body []byte, macOnly bool) {
 		return testflightScript, true
 	case "android-sign":
 		return androidScript, false
+	case "ios-setup", "ios-teardown":
+		return iosSetupScript, true
 	}
 	return signScript, true
 }
