@@ -63,7 +63,21 @@ Consumers:
 
 `android-teardown` overwrites and deletes the keystore and state, and verifies they are gone.
 
-### Secrets, caches and artifacts
+### Cleanup after a failed step
+
+Harness v1 steps accept `if: <+Always>`. Put it on the teardown step (and any check after it) so cleanup still runs when an earlier step fails:
+
+```yaml
+- name: android teardown
+  id: android_teardown
+  if: <+Always>
+  template:
+    uses: android_teardown@1.0.0
+```
+
+Verified in Harness: setup, then a step that exits 1, then teardown with `if: <+Always>`. Teardown ran, removed the state, and the stage still ended Failed. If a pipeline omits it, destroying the VM is the fallback.
+
+## Secrets, caches and artifacts
 
 - Keystore and passwords come from Harness secrets, so the log masks their values. The plugin passes passwords to `keytool`, `jarsigner` and `apksigner` through environment variables, never on a command line, and never prints them.
 - The keystore and `signing.properties` live in `~/.harness-signing/android` (mode 600), outside the workspace, so they are not picked up by workspace caches or by artifact globs such as `app/build/outputs/**`. Do not point a cache or artifact path at `~/.harness-signing`.
