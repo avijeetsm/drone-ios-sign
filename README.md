@@ -17,3 +17,18 @@ Set `ACTION=testflight` to upload a signed `.ipa` to App Store Connect instead o
 | `IPA_PATH` | no | `.ipa` to upload; defaults to the newest `ios-sign-out/*.ipa` |
 
 The build number (`CFBundleVersion`) must be higher than any build already uploaded for that version.
+
+## Android signing (`ACTION=android-sign`)
+
+Signs a prebuilt `.aab` (jarsigner) or `.apk` (zipalign + apksigner) with a keystore. Runs on macOS and Linux; needs a JDK (and the Android build-tools for APKs).
+
+| Setting | Required | Notes |
+|---|---|---|
+| `ANDROID_KEYSTORE_BASE64` | yes | base64 of the `.jks`/`.p12` keystore (secret) |
+| `ANDROID_KEYSTORE_PASSWORD` | yes | secret |
+| `ANDROID_KEY_ALIAS` | yes | |
+| `ANDROID_KEY_PASSWORD` | no | defaults to the keystore password |
+| `ARTIFACT_PATH` | yes | file or glob, e.g. `app/build/outputs/bundle/release/*.aab` |
+| `OUTPUT_DIR` | no | default `android-sign-out/` |
+
+The output is `<name>-signed.aab|apk`. The step verifies the signature and that the signer matches the keystore certificate. The iOS actions are macOS-only; `build.sh` now also produces linux arm64/amd64 binaries.

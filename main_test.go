@@ -83,3 +83,29 @@ func TestTestflightScriptEmbedded(t *testing.T) {
 		t.Error("testflight script missing")
 	}
 }
+
+func TestAndroidActionSettings(t *testing.T) {
+	out, missing := resolveEnv([]string{"PLUGIN_ACTION=android-sign", "PLUGIN_ANDROID_KEY_ALIAS=upload"})
+	if !slices.Contains(out, "ANDROID_KEY_ALIAS=upload") {
+		t.Errorf("env not mapped: %v", out)
+	}
+	for _, n := range []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ARTIFACT_PATH"} {
+		if !slices.Contains(missing, n) {
+			t.Errorf("%s should be missing", n)
+		}
+	}
+	if slices.Contains(missing, "ANDROID_KEY_PASSWORD") || slices.Contains(missing, "P12_BASE64") {
+		t.Error("key password is optional and iOS settings must not be required")
+	}
+}
+
+func TestScriptForAction(t *testing.T) {
+	if b, mac := scriptFor("android-sign"); mac || !strings.HasPrefix(string(b), "#!/bin/bash") {
+		t.Error("android-sign must be an embedded script that runs off macOS")
+	}
+	for _, a := range []string{"", "sign", "testflight"} {
+		if _, mac := scriptFor(a); !mac {
+			t.Errorf("%q should be macOS-only", a)
+		}
+	}
+}

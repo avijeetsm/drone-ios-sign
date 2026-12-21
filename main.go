@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -19,17 +20,25 @@ var signScript []byte
 //go:embed scripts/testflight-upload.sh
 var testflightScript []byte
 
+//go:embed scripts/android-sign.sh
+var androidScript []byte
+
 // Settings are read from PLUGIN_<NAME> (Drone convention) or plain <NAME>.
-// ACTION selects what the plugin does: "sign" (default) or "testflight".
+// ACTION selects what the plugin does: "sign" (default, iOS), "testflight" or "android-sign".
 var signRequired = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID", "BUNDLE_ID", "SCHEME", "PROJECT_DIR"}
 var signOptional = []string{"DIST_TYPE", "OUTPUT_DIR", "ARCHIVE_PATH"}
 var tfRequired = []string{"ASC_KEY_BASE64", "ASC_KEY_ID", "ASC_ISSUER_ID"}
 var tfOptional = []string{"IPA_PATH"}
+var androidRequired = []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ARTIFACT_PATH"}
+var androidOptional = []string{"ANDROID_KEY_PASSWORD", "OUTPUT_DIR"}
 
 // settingsFor returns the required and optional setting names for an action.
 func settingsFor(action string) (required, optional []string) {
-	if action == "testflight" {
+	switch action {
+	case "testflight":
 		return tfRequired, tfOptional
+	case "android-sign":
+		return androidRequired, androidOptional
 	}
 	return signRequired, signOptional
 }
@@ -67,22 +76,38 @@ func resolveEnv(env []string) (out []string, missing []string) {
 	return out, missing
 }
 
+// scriptFor picks the embedded script for an action and reports whether the
+// action only works on macOS (the iOS tools exist nowhere else).
+func scriptFor(action string) (body []byte, macOnly bool) {
+	switch action {
+	case "testflight":
+		return testflightScript, true
+	case "android-sign":
+		return androidScript, false
+	}
+	return signScript, true
+}
+
 func run(ctx context.Context, env []string) error {
 	env, missing := resolveEnv(env)
 	if len(missing) > 0 {
 		return fmt.Errorf("missing required setting(s): %s", strings.Join(missing, ", "))
+	}
+	action := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "ACTION="); ok {
+			action = v
+		}
+	}
+	body, macOnly := scriptFor(action)
+	if macOnly && runtime.GOOS != "darwin" {
+		return fmt.Errorf("action %q needs macOS (running on %s); use a macOS runner", action, runtime.GOOS)
 	}
 	dir, err := os.MkdirTemp("", "ios-sign-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	body := signScript
-	for _, kv := range env {
-		if kv == "ACTION=testflight" {
-			body = testflightScript
-		}
-	}
 	script := filepath.Join(dir, "run.sh")
 	if err := os.WriteFile(script, body, 0o700); err != nil {
 		return err
