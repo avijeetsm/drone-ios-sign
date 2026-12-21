@@ -89,13 +89,26 @@ func TestAndroidActionSettings(t *testing.T) {
 	if !slices.Contains(out, "ANDROID_KEY_ALIAS=upload") {
 		t.Errorf("env not mapped: %v", out)
 	}
-	for _, n := range []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ARTIFACT_PATH"} {
+	// the keystore may come from a prepared context, so only the artifact is required
+	if !slices.Equal(missing, []string{"ARTIFACT_PATH"}) {
+		t.Errorf("only ARTIFACT_PATH should be missing, got %v", missing)
+	}
+}
+
+func TestAndroidSetupAndTeardownSettings(t *testing.T) {
+	_, missing := resolveEnv([]string{"ACTION=android-setup"})
+	for _, n := range []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"} {
 		if !slices.Contains(missing, n) {
-			t.Errorf("%s should be missing", n)
+			t.Errorf("%s should be required for android-setup", n)
 		}
 	}
-	if slices.Contains(missing, "ANDROID_KEY_PASSWORD") || slices.Contains(missing, "P12_BASE64") {
-		t.Error("key password is optional and iOS settings must not be required")
+	if _, missing := resolveEnv([]string{"ACTION=android-teardown"}); len(missing) != 0 {
+		t.Errorf("android-teardown needs no settings, got %v", missing)
+	}
+	for _, a := range []string{"android-setup", "android-teardown"} {
+		if b, mac := scriptFor(a); mac || !strings.Contains(string(b), "android-teardown") {
+			t.Errorf("%s must use the portable android setup script", a)
+		}
 	}
 }
 

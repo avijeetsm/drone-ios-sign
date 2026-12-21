@@ -28,6 +28,15 @@ trap on_error ERR
 
 command -v keytool >/dev/null && command -v jarsigner >/dev/null || die "keytool/jarsigner not found: a JDK is required on the PATH"
 
+# Keystore source: the inputs, or a context prepared earlier by ACTION=android-setup.
+CTX="${HARNESS_SIGNING_DIR:-$HOME/.harness-signing}/android/env.sh"
+FROM_CTX=0
+if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+  [ -f "$CTX" ] || die "no keystore given: set ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS, or run an android-setup step first"
+  # shellcheck disable=SC1090
+  . "$CTX"; FROM_CTX=1
+fi
+: "${ANDROID_KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD is required}" "${ANDROID_KEY_ALIAS:?ANDROID_KEY_ALIAS is required}"
 # Secrets are passed to the JDK tools through environment variables, never on the command line.
 export ANDROID_KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
 export ANDROID_KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
@@ -53,10 +62,17 @@ esac
 ok "$(basename "$ARTIFACT") ($KIND, $(human_size "$ARTIFACT"))"
 
 # ---- 2. keystore ----------------------------------------------------------
-step "Decode keystore"
-KS="$W/release.keystore"
-printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS" 2>/dev/null || die "ANDROID_KEYSTORE_BASE64 is not valid base64"
-[ -s "$KS" ] || die "keystore decoded to an empty file"
+if [ "$FROM_CTX" = 1 ]; then
+  step "Use prepared keystore"
+  KS="$ANDROID_KEYSTORE_PATH"
+  [ -s "$KS" ] || die "prepared keystore $KS is missing (was android-teardown run already?)"
+  ok "reusing the keystore prepared by android-setup"
+else
+  step "Decode keystore"
+  KS="$W/release.keystore"
+  printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS" 2>/dev/null || die "ANDROID_KEYSTORE_BASE64 is not valid base64"
+  [ -s "$KS" ] || die "keystore decoded to an empty file"
+fi
 LIST="$(keytool -list -v -keystore "$KS" -storepass:env ANDROID_KS_PASS -alias "$ANDROID_KEY_ALIAS" 2>&1)" \
   || die "cannot read alias '$ANDROID_KEY_ALIAS' from the keystore (wrong keystore password or alias): $(printf '%s' "$LIST" | head -2 | tr '\n' ' ')"
 field() { printf '%s\n' "$LIST" | sed -n "s/^[[:space:]]*$1:[[:space:]]*//p" | head -1; }

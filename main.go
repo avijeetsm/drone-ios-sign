@@ -26,6 +26,9 @@ var iosSetupScript []byte
 //go:embed scripts/android-sign.sh
 var androidScript []byte
 
+//go:embed scripts/android-setup.sh
+var androidSetupScript []byte
+
 // Settings are read from PLUGIN_<NAME> (Drone convention) or plain <NAME>.
 // ACTION selects what the plugin does: "sign" (default, iOS), "testflight" or "android-sign".
 var signRequired = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID", "BUNDLE_ID", "SCHEME", "PROJECT_DIR"}
@@ -34,8 +37,12 @@ var tfRequired = []string{"ASC_KEY_BASE64", "ASC_KEY_ID", "ASC_ISSUER_ID"}
 var tfOptional = []string{"IPA_PATH"}
 var setupRequired = []string{"P12_BASE64", "P12_PASSWORD", "PROFILE_BASE64", "TEAM_ID"}
 var setupOptional = []string{"BUNDLE_ID", "DIST_TYPE"}
-var androidRequired = []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ARTIFACT_PATH"}
-var androidOptional = []string{"ANDROID_KEY_PASSWORD", "OUTPUT_DIR"}
+
+// android-sign needs only the artifact: the keystore comes from the inputs or from a prepared android-setup context.
+var androidRequired = []string{"ARTIFACT_PATH"}
+var androidOptional = []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD", "OUTPUT_DIR"}
+var androidSetupRequired = []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"}
+var androidSetupOptional = []string{"ANDROID_KEY_PASSWORD"}
 
 // settingsFor returns the required and optional setting names for an action.
 func settingsFor(action string) (required, optional []string) {
@@ -46,7 +53,9 @@ func settingsFor(action string) (required, optional []string) {
 		return androidRequired, androidOptional
 	case "ios-setup":
 		return setupRequired, setupOptional
-	case "ios-teardown":
+	case "android-setup":
+		return androidSetupRequired, androidSetupOptional
+	case "ios-teardown", "android-teardown":
 		return nil, nil
 	}
 	return signRequired, signOptional
@@ -93,6 +102,8 @@ func scriptFor(action string) (body []byte, macOnly bool) {
 		return testflightScript, true
 	case "android-sign":
 		return androidScript, false
+	case "android-setup", "android-teardown":
+		return androidSetupScript, false
 	case "ios-setup", "ios-teardown":
 		return iosSetupScript, true
 	}

@@ -46,3 +46,22 @@ The output is `<name>-signed.aab|apk`. The step verifies the signature and that 
 | `DIST_TYPE` | no | `development`, `ad-hoc` or `app-store`; profiles must match |
 
 Validated before anything is built: P12 password and private key, certificate present in each profile, team, profile expiry (fails if expired, warns within 30 days), profile type vs `DIST_TYPE`, bundle id coverage. A failed setup rolls back what it created. State lives in `~/.harness-signing/ios` (outside the workspace); `source ~/.harness-signing/ios/env.sh` exports `HARNESS_SIGNING_KEYCHAIN`, `HARNESS_SIGNING_IDENTITY` (SHA-1) and `HARNESS_SIGNING_IDENTITY_NAME`. Pre-existing keychains and profiles are never modified or removed.
+
+## Android setup / teardown (`ACTION=android-setup`, `ACTION=android-teardown`)
+
+Prepare the keystore once, use it in several later steps, then remove it. Runs on macOS and Linux (needs a JDK).
+
+`android-setup` takes `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and optionally `ANDROID_KEY_PASSWORD`. It decodes the keystore into `~/.harness-signing/android` (outside the workspace, mode 600), checks that the alias is a private key entry, proves the key password with a test signature, checks the certificate has not expired, and leaves the context in place. `source ~/.harness-signing/android/env.sh` gives later steps `ANDROID_KEYSTORE_PATH`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` and `ANDROID_KEYSTORE_SHA256`.
+
+Consumers:
+- **Gradle** (no change to the app's `build.gradle`): pass the AGP injected-signing properties, for example
+  `env "ORG_GRADLE_PROJECT_android.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD" ... ./gradlew bundleRelease -Pandroid.injected.signing.store.file="$ANDROID_KEYSTORE_PATH" -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS"`.
+  Or read `~/.harness-signing/android/signing.properties` from your own `signingConfigs`.
+- **`android-sign`** with no keystore settings signs a built `.aab`/`.apk` using the prepared context.
+
+`android-teardown` overwrites and deletes the keystore and state, and verifies they are gone.
+
+### Which key is which
+- **Upload key**: the keystore you keep. Play checks uploads against it. This is what these actions use.
+- **Play App Signing key**: held by Google, used to sign what users install. It cannot be downloaded.
+- **Google Play publishing credentials**: a service account for the Play API. A separate secret, not a signing key.
