@@ -86,8 +86,8 @@ ok "keystore opened, alias '$ANDROID_KEY_ALIAS' found"
 
 # ---- 3. sign --------------------------------------------------------------
 step "Sign ($KIND)"
-mkdir -p "$OUTPUT_DIR"
-OUT="$OUTPUT_DIR/$(basename "${ARTIFACT%.*}")-signed.$KIND"
+FINAL="$OUTPUT_DIR/$(basename "${ARTIFACT%.*}")-signed.$KIND"
+OUT="$W/signed.$KIND"   # moved to $FINAL only after every check passes
 START=$SECONDS
 if [ "$KIND" = aab ]; then
   cp "$ARTIFACT" "$OUT"
@@ -138,11 +138,23 @@ if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
   else
     MAN="$("$AAPT2" dump xmltree --file AndroidManifest.xml "$OUT" 2>/dev/null || true)"
   fi
-  attr() { printf '%s\n' "$MAN" | awk -v k="$1" 'index($0, "A: " k) { v=$0; sub(/^[^=]*=/, "", v); sub(/ \(Raw:.*/, "", v); gsub(/"/, "", v); print v; exit }'; }
+  # Only the attributes of the root <manifest> element, matched by exact attribute name.
+  attr() { printf '%s\n' "$MAN" | awk -v k="$1" '
+    /^[[:space:]]*E: / { if (inroot) exit; if ($2 == "manifest") inroot = 1; next }
+    inroot && /^[[:space:]]*A: / {
+      line = $0; sub(/^[[:space:]]*A: /, "", line)
+      eq = index(line, "="); if (eq == 0) next
+      name = substr(line, 1, eq - 1); sub(/\(0x[0-9a-f]+\)$/, "", name)
+      if (name != k) next
+      v = substr(line, eq + 1); sub(/ \(Raw:.*/, "", v); gsub(/"/, "", v); print v; exit
+    }'; }
   APP_PKG="$(attr package)"
   APP_VNAME="$(attr 'http://schemas.android.com/apk/res/android:versionName')"
   APP_VCODE="$(attr 'http://schemas.android.com/apk/res/android:versionCode')"
-  [ -n "$APP_VCODE" ] && case "$APP_VCODE" in 0x*) APP_VCODE=$((APP_VCODE)) ;; esac
+  # artifact-derived text: accept digits only (hex is converted with printf, never evaluated by the shell)
+  if [[ "$APP_VCODE" =~ ^0x[0-9a-fA-F]{1,8}$ ]]; then APP_VCODE="$(printf '%d' "$APP_VCODE")"
+  elif ! [[ "$APP_VCODE" =~ ^[0-9]{1,10}$ ]]; then APP_VCODE=""; fi
+  [[ "$APP_PKG" =~ ^[A-Za-z0-9._]+$ ]] || APP_PKG=""
 fi
 if [ -n "$APP_PKG" ]; then
   ok "app $APP_PKG, version ${APP_VNAME:-?} (${APP_VCODE:-?})"
@@ -157,6 +169,10 @@ fi
 if [ -n "${ANDROID_EXPECTED_VERSION_CODE:-}" ] && [ "$APP_VCODE" != "$ANDROID_EXPECTED_VERSION_CODE" ]; then
   die "versionCode is '$APP_VCODE', expected '$ANDROID_EXPECTED_VERSION_CODE'"
 fi
+
+mkdir -p "$OUTPUT_DIR"
+mv -f "$OUT" "$FINAL"; OUT="$FINAL"
+[ ! -f "$W/signed.$KIND.idsig" ] || mv -f "$W/signed.$KIND.idsig" "$FINAL.idsig"
 
 # ---- summary --------------------------------------------------------------
 SUMMARY=""
