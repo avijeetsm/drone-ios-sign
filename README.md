@@ -30,8 +30,10 @@ Signs a prebuilt `.aab` (jarsigner) or `.apk` (zipalign + apksigner) with a keys
 | `ANDROID_KEY_PASSWORD` | no | defaults to the keystore password |
 | `ARTIFACT_PATH` | yes | file or glob, e.g. `app/build/outputs/bundle/release/*.aab` |
 | `OUTPUT_DIR` | no | default `android-sign-out/` |
+| `ANDROID_EXPECTED_PACKAGE` | no | fail unless the artifact's package name matches |
+| `ANDROID_EXPECTED_VERSION_CODE` | no | fail unless the artifact's versionCode matches |
 
-The output is `<name>-signed.aab|apk`. The step verifies the signature and that the signer matches the keystore certificate. The iOS actions are macOS-only; `build.sh` now also produces linux arm64/amd64 binaries.
+The output is `<name>-signed.aab|apk`. The step verifies the signature and that the signer matches the keystore certificate. It also prints the app identity (package, versionName, versionCode) read with `aapt2` from the Android build-tools, and enforces it when the `ANDROID_EXPECTED_*` settings are set. The iOS actions are macOS-only; `build.sh` now also produces linux arm64/amd64 binaries.
 
 ## iOS setup / teardown (`ACTION=ios-setup`, `ACTION=ios-teardown`)
 
@@ -60,6 +62,13 @@ Consumers:
 - **`android-sign`** with no keystore settings signs a built `.aab`/`.apk` using the prepared context.
 
 `android-teardown` overwrites and deletes the keystore and state, and verifies they are gone.
+
+### Secrets, caches and artifacts
+
+- Keystore and passwords come from Harness secrets, so the log masks their values. The plugin passes passwords to `keytool`, `jarsigner` and `apksigner` through environment variables, never on a command line, and never prints them.
+- The keystore and `signing.properties` live in `~/.harness-signing/android` (mode 600), outside the workspace, so they are not picked up by workspace caches or by artifact globs such as `app/build/outputs/**`. Do not point a cache or artifact path at `~/.harness-signing`.
+- Only the signed output in `OUTPUT_DIR` is meant to be saved as an artifact.
+- Cleanup: run `android-teardown` after the last consumer. A destroyed VM removes everything too. If a step fails earlier, teardown only runs if the pipeline is set to run it anyway; on ephemeral VMs the VM teardown is the fallback.
 
 ### Which key is which
 - **Upload key**: the keystore you keep. Play checks uploads against it. This is what these actions use.

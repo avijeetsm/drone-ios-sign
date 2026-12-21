@@ -40,7 +40,7 @@ var setupOptional = []string{"BUNDLE_ID", "DIST_TYPE"}
 
 // android-sign needs only the artifact: the keystore comes from the inputs or from a prepared android-setup context.
 var androidRequired = []string{"ARTIFACT_PATH"}
-var androidOptional = []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD", "OUTPUT_DIR"}
+var androidOptional = []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD", "OUTPUT_DIR", "ANDROID_EXPECTED_PACKAGE", "ANDROID_EXPECTED_VERSION_CODE"}
 var androidSetupRequired = []string{"ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"}
 var androidSetupOptional = []string{"ANDROID_KEY_PASSWORD"}
 

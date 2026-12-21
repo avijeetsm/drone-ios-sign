@@ -113,13 +113,50 @@ if [ "$KIND" = aab ]; then
   SIGNED_SHA256="$(keytool -printcert -jarfile "$OUT" 2>/dev/null | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -1)"
 else
   "$BT_DIR/apksigner" verify "$OUT" >/dev/null 2>&1 || die "apksigner verification failed for $(basename "$OUT")"
-  SIGNED_SHA256="$("$BT_DIR/apksigner" verify --print-certs "$OUT" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+  SIGNED_SHA256="$("$BT_DIR/apksigner" verify --print-certs "$OUT" 2>/dev/null | sed -n -e 's/^Signer #1 certificate SHA-256 digest: //p' -e 's/^V[0-9.]* Signer: certificate SHA-256 digest: //p' | head -1)"
   SIGNED_SHA256="$(printf '%s' "$SIGNED_SHA256" | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
 fi
 [ -n "$SIGNED_SHA256" ] || die "could not read the signer certificate from $(basename "$OUT")"
 [ "$SIGNED_SHA256" = "$CERT_SHA256" ] || die "signed with an unexpected certificate ($SIGNED_SHA256, expected $CERT_SHA256)"
 ok "signature valid, signer certificate matches the keystore"
 OUT_SHA="$(sha256_of "$OUT")"
+
+# App identity (package, versionName, versionCode) read with aapt2 when the SDK has it.
+# Always shown when readable; enforced only when ANDROID_EXPECTED_PACKAGE / ANDROID_EXPECTED_VERSION_CODE are set.
+APP_PKG=""; APP_VNAME=""; APP_VCODE=""
+AAPT2="$(ls -d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/nonexistent}}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1 || true)"
+if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+  if [ "$KIND" = aab ]; then
+    # aapt2 cannot read a bundle directly: wrap its proto manifest in a mini APK and convert it to binary XML.
+    MAN=""
+    if command -v unzip >/dev/null && command -v zip >/dev/null \
+       && unzip -q -o "$OUT" base/manifest/AndroidManifest.xml -d "$W/m" 2>/dev/null; then
+      ( cd "$W/m/base/manifest" && zip -q "$W/mini.apk" AndroidManifest.xml ) \
+        && "$AAPT2" convert --output-format binary -o "$W/mini-bin.apk" "$W/mini.apk" >/dev/null 2>&1 \
+        && MAN="$("$AAPT2" dump xmltree --file AndroidManifest.xml "$W/mini-bin.apk" 2>/dev/null || true)"
+    fi
+  else
+    MAN="$("$AAPT2" dump xmltree --file AndroidManifest.xml "$OUT" 2>/dev/null || true)"
+  fi
+  attr() { printf '%s\n' "$MAN" | awk -v k="$1" 'index($0, "A: " k) { v=$0; sub(/^[^=]*=/, "", v); sub(/ \(Raw:.*/, "", v); gsub(/"/, "", v); print v; exit }'; }
+  APP_PKG="$(attr package)"
+  APP_VNAME="$(attr 'http://schemas.android.com/apk/res/android:versionName')"
+  APP_VCODE="$(attr 'http://schemas.android.com/apk/res/android:versionCode')"
+  [ -n "$APP_VCODE" ] && case "$APP_VCODE" in 0x*) APP_VCODE=$((APP_VCODE)) ;; esac
+fi
+if [ -n "$APP_PKG" ]; then
+  ok "app $APP_PKG, version ${APP_VNAME:-?} (${APP_VCODE:-?})"
+elif [ -n "${ANDROID_EXPECTED_PACKAGE:-}${ANDROID_EXPECTED_VERSION_CODE:-}" ]; then
+  die "cannot read the app identity (aapt2 from the Android build-tools is required to check ANDROID_EXPECTED_*)"
+else
+  warn "app identity not shown (aapt2 not found in the Android build-tools)"
+fi
+if [ -n "${ANDROID_EXPECTED_PACKAGE:-}" ] && [ "$APP_PKG" != "$ANDROID_EXPECTED_PACKAGE" ]; then
+  die "package is '$APP_PKG', expected '$ANDROID_EXPECTED_PACKAGE'"
+fi
+if [ -n "${ANDROID_EXPECTED_VERSION_CODE:-}" ] && [ "$APP_VCODE" != "$ANDROID_EXPECTED_VERSION_CODE" ]; then
+  die "versionCode is '$APP_VCODE', expected '$ANDROID_EXPECTED_VERSION_CODE'"
+fi
 
 # ---- summary --------------------------------------------------------------
 SUMMARY=""
@@ -133,6 +170,7 @@ row "Signer"      "$CERT_OWNER"
 row "  valid"     "$CERT_FROM → $CERT_UNTIL"
 row "  SHA-256"   "$CERT_SHA256"
 row "  SHA-1"     "$CERT_SHA1"
+[ -z "$APP_PKG" ] || row "App"         "$APP_PKG  v${APP_VNAME:-?} (${APP_VCODE:-?})"
 row "Output"      "$OUT"
 row "SHA-256"     "$OUT_SHA"
 SUMMARY+="$(printf '%s%s%s' "$C_GRN" "$(rule $WID)" "$C_OFF")"
