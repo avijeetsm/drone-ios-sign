@@ -49,6 +49,7 @@ remove_context() {
     while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done < "$STATE/profiles.installed"
   fi
   rm -rf "$STATE"
+  rmdir "$(dirname "$STATE")" 2>/dev/null   # parent, only if empty
   set -e
 }
 
@@ -63,7 +64,7 @@ if [ "${ACTION:-}" = ios-teardown ]; then
     exit 0
   fi
   NPROF=0; [ -f "$STATE/profiles.installed" ] && NPROF="$(grep -c . "$STATE/profiles.installed" || true)"
-  ok "keychain and $NPROF installed profile(s) recorded by ios-setup"
+  ok "keychain and $NPROF installed profile file(s) recorded by ios-setup"
   step "Remove keychain and profiles"
   remove_context
   ok "restored the original keychain search list"
@@ -72,7 +73,7 @@ if [ "${ACTION:-}" = ios-teardown ]; then
   security list-keychains -d user | grep -q "signing.keychain" && die "signing keychain is still in the search list"
   [ ! -d "$STATE" ] || die "signing state directory still exists"
   ok "keychain, profiles and state are gone"
-  { row "Removed" "keychain + $NPROF profile(s)"; row "Left alone" "pre-existing keychains and profiles"; } | box "SIGNING CLEANED UP"
+  { row "Removed" "keychain + $NPROF profile file(s)"; row "Left alone" "pre-existing keychains and profiles"; } | box "SIGNING CLEANED UP"
   exit 0
 fi
 
@@ -105,7 +106,7 @@ mkdir -p "$STATE"; chmod 700 "$STATE"; CREATED=1
 security list-keychains -d user | tr -d '"' | sed 's/^ *//' > "$STATE/keychains.orig"
 KC_PASS="$(uuidgen)"
 security create-keychain -p "$KC_PASS" "$KC"
-security set-keychain-settings "$KC"            # never auto-lock while the job runs
+security set-keychain-settings -lut 21600 "$KC"   # auto-lock after 6h, longer than any build job
 security unlock-keychain -p "$KC_PASS" "$KC"
 security list-keychains -d user -s "$KC" $(cat "$STATE/keychains.orig")
 security import "$W/cert.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null 2>&1 \
